@@ -27,17 +27,19 @@ class FieldViewController: UIViewController {
     
     var timeSetting: timeSetting = .none
 
-    var blackTimer: Timer = Timer()
-    var whiteTimer: Timer = Timer()
+    /// 手番側の持ち時間だけを減らす1本のタイマー
+    var turnTimer: Timer?
     var blackSettingTime: TimeInterval = 0
     var whiteSettingTime: TimeInterval = 0
     
-    var blackCounting = true
-    var whiteCounting = false
+    /// CPUが手を考えている間はプレイヤーの操作を受け付けない
+    var isCPUThinking = false
     
     func startNewGameAction() -> (() -> Void) {
         { [weak self] in self?.resetField()
             self?.finishTimer()
+            // 新規対局も黒の1手目から計る
+            self?.startTurnTimer()
             if PlayCount.shared.getPlayCount() == 5 {
                 self?.showAd()
                 PlayCount.shared.resetPlayCount()
@@ -83,6 +85,8 @@ class FieldViewController: UIViewController {
         prepareTimer()
         reloadField()
         manageTurnBar(turn: turn)
+        // 黒の1手目から計る
+        startTurnTimer()
     }
     
     func reloadField() {
@@ -144,9 +148,9 @@ class FieldViewController: UIViewController {
         let minutes = Int(blackSettingTime) / 60
         let seconds = Int(blackSettingTime) % 60
         if timeSetting == .twoMinute {
-            blackTimerLabel.text = String(format: "%02d:%02d", minutes, seconds)
+            blackTimerLabel?.text = String(format: "%02d:%02d", minutes, seconds)
         } else if timeSetting == .tenSeconds {
-            blackTimerLabel.text = String(format: "%02d秒", seconds)
+            blackTimerLabel?.text = String(format: "%02d秒", seconds)
         }
     }
     
@@ -154,9 +158,9 @@ class FieldViewController: UIViewController {
         let minutes = Int(whiteSettingTime) / 60
         let seconds = Int(whiteSettingTime) % 60
         if timeSetting == .twoMinute {
-            whiteTimerLabel.text = String(format: "%02d:%02d", minutes, seconds)
+            whiteTimerLabel?.text = String(format: "%02d:%02d", minutes, seconds)
         } else if timeSetting == .tenSeconds {
-            whiteTimerLabel.text = String(format: "%02d秒", seconds)
+            whiteTimerLabel?.text = String(format: "%02d秒", seconds)
         }
         
     }
@@ -172,7 +176,6 @@ class FieldViewController: UIViewController {
             } else {
                 if timeSetting != .none {
                     showAlert(title: "白の勝ち。", message: "黒の持ち時間が0になりました。白の勝ちです。\nもう一度ゲームを続けますか？", rightButtonTitle: "続ける", rightButtonAction: rightAction, leftButtonTitle: "ホームに戻る", leftButtonAction: leftAction)
-                    blackTimer.invalidate()
                     finishTimer()
                 }
             }
@@ -183,7 +186,6 @@ class FieldViewController: UIViewController {
             } else {
                 if timeSetting != .none {
                     showAlert(title: "黒の勝ち。", message: "白の持ち時間が0になりました。黒の勝ちです。\nもう一度ゲームを続けますか？", rightButtonTitle: "続ける", rightButtonAction: rightAction, leftButtonTitle: "ホームに戻る", leftButtonAction: leftAction)
-                    whiteTimer.invalidate()
                     finishTimer()
                 }
             }
@@ -192,39 +194,30 @@ class FieldViewController: UIViewController {
         }
     }
     
-    func stopTimer() {
-        if blackCounting {
-            blackTimer.invalidate()
-            blackCounting = false
-            if timeSetting == .tenSeconds {
+    /// 手番が確定した後に呼ぶ。手番側のタイマーだけを動かす
+    func startTurnTimer() {
+        turnTimer?.invalidate()
+        turnTimer = nil
+        guard timeSetting != .none else { return }
+        if timeSetting == .tenSeconds {
+            // 10秒将棋式：手番が来たら持ち時間をリセット
+            switch turn {
+            case .黒:
                 blackSettingTime = 10
-                DispatchQueue.main.async {
-                    self.blackTimerLabel.text = String(format: "%02d秒", 10)
-                }
-            }
-        } else {
-            blackCounting = true
-            blackTimer = Timer.scheduledTimer(timeInterval: 1.0, target: self, selector: #selector(updateTimerForColor), userInfo: nil, repeats: true)
-        }
-        
-        if whiteCounting {
-            whiteTimer.invalidate()
-            whiteCounting = false
-            if timeSetting == .tenSeconds {
+                updateBlackTimerLabel()
+            case .白:
                 whiteSettingTime = 10
-                DispatchQueue.main.async {
-                    self.whiteTimerLabel.text = String(format: "%02d秒", 10)
-                }
+                updateWhiteTimerLabel()
+            default:
+                break
             }
-        } else {
-            whiteCounting = true
-            whiteTimer = Timer.scheduledTimer(timeInterval: 1.0, target: self, selector: #selector(updateTimerForColor), userInfo: nil, repeats: true)
         }
+        turnTimer = Timer.scheduledTimer(timeInterval: 1.0, target: self, selector: #selector(updateTimerForColor), userInfo: nil, repeats: true)
     }
     
     func finishTimer() {
-        blackTimer.invalidate()
-        whiteTimer.invalidate()
+        turnTimer?.invalidate()
+        turnTimer = nil
         switch timeSetting {
         case .tenSeconds:
             blackSettingTime = 10
@@ -279,12 +272,9 @@ class FieldViewController: UIViewController {
         
         directions.forEach {
             let Fields = getFieldsOnLine(start: position, direction: $0)
-            for (Position, FieldStatus) in Fields {
-                if FieldStatus.color == color {
-                    break
-                } else if FieldStatus.color == color.reverseColor {
-                    fieldStates[Position.x][Position.y] = color.status
-                }
+            for (position, status) in Fields.dropFirst() {
+                guard status.color == color.reverseColor else { break }
+                fieldStates[position.x][position.y] = color.status
             }
         }
     }
@@ -294,7 +284,7 @@ class FieldViewController: UIViewController {
 
         for (rowIndex, row) in fieldStates.enumerated() {
             for (columnIndex, status) in row.enumerated() {
-                if status == .空 {
+                if status == .空 || status == .置けるマス {
                     let position = Position(x: rowIndex, y: columnIndex)!
                     emptyPositions.append(position)
                 }
@@ -370,6 +360,9 @@ class FieldViewController: UIViewController {
         [.空,.空,.空,.空,.空,.空,.空,.空],
         [.空,.空,.空,.空,.空,.空,.空,.空]
     ]
+        turn = .黒
+        isCPUThinking = false
+        manageTurnBar(turn: turn)
         reloadField()
         getColorsCount()
     }
@@ -383,7 +376,7 @@ class FieldViewController: UIViewController {
         var canSetFields: [Position] = []
         for i in 0..<fieldStates.count {
             for j in 0..<fieldStates[i].count {
-                if fieldStates[j][i] == .置けるマス {
+                if fieldStates[i][j] == .置けるマス {
                     let position = Position(x: i, y: j)!
                     canSetFields.append(position)
                 }
@@ -464,8 +457,6 @@ extension FieldViewController: UICollectionViewDelegate {
             return
         }
         
-        stopTimer()
-        
         turnOthello(position: Position(x: x, y: y)!, color: turn.color!)
         
         switch turn {
@@ -492,11 +483,20 @@ extension FieldViewController: UICollectionViewDelegate {
         // 次の色が置くことができるかチェックする　できないならパス　パスした色も置けないならゲーム終了
         if canSetStone(color: turn.color!) {
             updateNextSetColor()
+            startTurnTimer()
         } else if canSetStone(color: turn.color!.reverseColor) {
             print("\(turn.color!)は置くところがありません。\(String(describing: turn.color?.reverseColor))の番です。")
             turn = (turn.color?.reverseColor.status)!
+            manageTurnBar(turn: turn)
+            reloadField()
+            startTurnTimer()
         } else {
-            if whiteCount > blackCount {
+            turnTimer?.invalidate()
+            turnTimer = nil
+            if whiteCount == blackCount {
+                finishTimer()
+                showAlert(title: "引き分け。", message: "\(blackCount)対\(whiteCount)で引き分けです。\nもう一度ゲームを続けますか？", rightButtonTitle: "続ける", rightButtonAction: rightAction, leftButtonTitle: "キャンセル", leftButtonAction: leftAction)
+            } else if whiteCount > blackCount {
                 finishTimer()
                 showAlert(title: "白の勝ち。", message: "\(whiteCount)対\(blackCount)で白の勝ちです。\nもう一度ゲームを続けますか？", rightButtonTitle: "続ける", rightButtonAction: rightAction, leftButtonTitle: "キャンセル", leftButtonAction: leftAction)
             } else {
@@ -510,15 +510,27 @@ extension FieldViewController: UICollectionViewDelegate {
         let x = Int(indexPath.row % Int(FIELD_SIZE.width))
         let y = Int(indexPath.row / Int(FIELD_SIZE.width))
         
+        // CPU対戦では白の手番・CPU思考中のタップを無視する
+        if !isOffline && (turn == .白 || isCPUThinking) { return }
+        
         othelloLogicAfterSetStone(x, y)
         
-        if !isOffline {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                while self.turn == .白 {
-                    guard let field = self.getCanSetRandomField() else { return }
-                    self.othelloLogicAfterSetStone(field.x, field.y)
-                }
+        if !isOffline && turn == .白 {
+            isCPUThinking = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                self?.playCPUTurn()
             }
+        }
+    }
+    
+    /// 白(CPU)の手番が続く限り打つ。黒がパスした場合も連続で打つ
+    func playCPUTurn() {
+        // 待機中に新規対局になった等で状態が変わっていたら何もしない
+        guard isCPUThinking else { return }
+        defer { isCPUThinking = false }
+        while turn == .白 {
+            guard let field = getRandomField(color: .白) else { return }
+            othelloLogicAfterSetStone(field.x, field.y)
         }
     }
 }

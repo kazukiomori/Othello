@@ -25,13 +25,11 @@ extension Array where Element: Equatable {
 }
 
 extension Array where Element == FieldStatus {
+    /// 先頭が空きマスで、直後に相手の石が1つ以上連続し、その直後に自分の石があれば置ける
     func isSetOthello(color: Color) -> Bool {
-        let removedArray = self.removeSequence()
-        return removedArray.count >= 3 &&
-        (removedArray[0] == .空 || removedArray[0] == .置けるマス) &&
-        removedArray[1].color == color.reverseColor &&
-        removedArray[2].color == color &&
-        self[1] != .空 &&
-        self[2] != .空
+        guard let first = first, first == .空 || first == .置けるマス else { return false }
+        var i = 1
+        while i < count, self[i].color == color.reverseColor { i += 1 }
+        return i > 1 && i < count && self[i].color == color
     }
 }
